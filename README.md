@@ -85,5 +85,5 @@ python wp8_case13_branch_and_bound.py
 | 6 | Duality | Sama Nabil Abd Elsamed | 20240249 |
 | 7 | Sensitivity and what-if analysis | Salma Mohamed Zakaria | 20240239 |
 | 8 | Branch and bound | Nada Essam Hamed | 20242371 | 
-| 9 | Software implementation and verification | | |
+| 9 | Software implementation and verification | Nada Ramadan Mohamed | 20240628 |
 | 10 | Recommendation and report editing | | |
