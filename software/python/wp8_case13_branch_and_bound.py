@@ -1,40 +1,39 @@
-"""WP8 - Branch and Bound for DS321 Case 13.
-
+"""
+WP8 - Branch and Bound (PuLP) | Group 13, Case 13
 Hospital Service Activation and Volume
-Group 13 | Case 13
 
-This script:
-1. Solves the LP relaxation at the root node.
-2. Solves every LP subproblem listed in the supplied TORA B&B tree.
-3. Solves the original MILP with integer production and binary opening variables.
-4. Prints objective values and variable values for comparison with TORA.
+This script solves:
+1) The root LP relaxation.
+2) Every LP subproblem in the complete branch-and-bound tree shown in the report.
+3) The original full MILP.
 
-Install:  python -m pip install pulp==2.9.0
-Run:      python wp8_case13_branch_and_bound.py
+The branch decisions are explicitly listed in TREE_NODES so the reported tree
+can be reproduced. PuLP/CBC solves every node; the script does not pretend to
+generate the branching-variable choices automatically.
+
+Install:
+    py -m pip install "pulp==2.9.0"
+Run:
+    py wp8_case13_branch_and_bound.py
 """
 
-from __future__ import annotations
-
-from typing import Iterable
 import pulp as pl
 
 SERVICES = ["MRI", "CT", "Ultrasound", "X-ray", "Laboratory"]
-
 VALUE = [16, 21, 35, 27, 17]
-OPENING_COST = [7, 11, 6, 7, 11]
 
-# Each row follows the service order in SERVICES.
+OPENING_COST = [7, 11, 6, 7, 11]
 RESOURCES = {
-    "Clinical_Staff": ([1, 4, 7, 3, 2], 45),
-    "Equipment_Time": ([7, 4, 1, 2, 2], 56),
-    "Operating_Budget": ([1, 4, 3, 1, 6], 53),
-    "Maintenance_Time": ([4, 5, 3, 7, 4], 61),
-    "Patient_Flow": ([4, 1, 2, 6, 7], 55),
+    "Clinical staff": ([1, 4, 7, 3, 2], 45),
+    "Equipment time": ([7, 4, 1, 2, 2], 56),
+    "Operating budget": ([1, 4, 3, 1, 6], 53),
+    "Maintenance time": ([4, 5, 3, 7, 4], 61),
+    "Patient-flow capacity": ([4, 1, 2, 6, 7], 55),
 }
 
-# Branch tuple: (variable family, zero-based service index, sense, RHS).
-# For example, ("y", 3, "<=", 0) means y4 <= 0.
-BRANCHES = {
+# A branch is (family, zero-based index, sense, RHS).
+# x indices are production variables; y indices are opening variables.
+TREE_NODES = {
     "N10": [],
     "N20": [("y", 3, "<=", 0)],
     "N21": [("y", 3, ">=", 1)],
@@ -52,98 +51,71 @@ BRANCHES = {
     "N81": [("y", 3, ">=", 1), ("y", 2, ">=", 1), ("x", 2, "<=", 4), ("x", 3, ">=", 4), ("y", 0, ">=", 1), ("x", 0, "<=", 5), ("x", 3, ">=", 5)],
 }
 
-
-def build_model(relax: bool, branch_rules: Iterable[tuple] = ()):
-    """Build either an LP relaxation or the original MILP at one B&B node."""
+def build_model(relax=True, branches=()):
     model = pl.LpProblem("Case13_Hospital_Service_Activation", pl.LpMaximize)
+    x_cat = pl.LpContinuous if relax else pl.LpInteger
+    y_cat = pl.LpContinuous if relax else pl.LpBinary
 
-    if relax:
-        x_category = pl.LpContinuous
-        y_category = pl.LpContinuous
-    else:
-        x_category = pl.LpInteger
-        y_category = pl.LpBinary
+    x = [pl.LpVariable(f"x{i+1}", lowBound=0, upBound=6, cat=x_cat) for i in range(5)]
+    y = [pl.LpVariable(f"y{i+1}", lowBound=0, upBound=1, cat=y_cat) for i in range(5)]
 
-    x = [
-        pl.LpVariable(f"x{i + 1}", lowBound=0, upBound=6, cat=x_category)
-        for i in range(5)
-    ]
-    y = [
-        pl.LpVariable(f"y{i + 1}", lowBound=0, upBound=1, cat=y_category)
-        for i in range(5)
-    ]
+    model += pl.lpSum(VALUE[i] * x[i] for i in range(5)) - \
+             pl.lpSum(OPENING_COST[i] * y[i] for i in range(5))
 
-    # Net contribution = production contribution - one-time opening charges.
-    model += (
-        pl.lpSum(VALUE[i] * x[i] for i in range(5))
-        - pl.lpSum(OPENING_COST[i] * y[i] for i in range(5)),
-        "Net_Contribution",
-    )
+    for name, (coeffs, cap) in RESOURCES.items():
+        model += pl.lpSum(coeffs[i] * x[i] for i in range(5)) <= cap, name
 
-    # Five resource constraints.
-    for resource_name, (coefficients, capacity) in RESOURCES.items():
-        model += (
-            pl.lpSum(coefficients[i] * x[i] for i in range(5)) <= capacity,
-            resource_name,
-        )
-
-    # Correct service-specific linking constraints.
     for i in range(5):
-        model += x[i] >= 2 * y[i], f"Min_Blocks_Service_{i + 1}"
-        model += x[i] <= 6 * y[i], f"Max_Blocks_Service_{i + 1}"
+        model += x[i] >= 2 * y[i], f"Min_volume_{i+1}"
+        model += x[i] <= 6 * y[i], f"Max_volume_{i+1}"
 
-    # At most three services may be opened.
-    model += pl.lpSum(y) <= 3, "Max_Open_Services"
+    model += pl.lpSum(y) <= 3, "At_most_three_services"
 
-    # Apply node-specific branching decisions.
-    for family, index, sense, rhs in branch_rules:
-        variable = x[index] if family == "x" else y[index]
+    for family, i, sense, rhs in branches:
+        v = x[i] if family == "x" else y[i]
         if sense == "<=":
-            model += variable <= rhs
+            model += v <= rhs
         elif sense == ">=":
-            model += variable >= rhs
+            model += v >= rhs
         else:
-            raise ValueError(f"Unsupported branching sense: {sense}")
+            raise ValueError(f"Unknown branch sense: {sense}")
 
     return model, x, y
 
-
-def solve_and_print(node_name: str, relax: bool, branch_rules=()):
-    model, x, y = build_model(relax=relax, branch_rules=branch_rules)
-    solver = pl.PULP_CBC_CMD(msg=False)
-    model.solve(solver)
-    status = pl.LpStatus[model.status]
-
-    print(f"\n{'=' * 58}\n{node_name} | {'LP RELAXATION' if relax else 'FULL MILP'}")
-    print("Status:", status)
+def solve_node(name, branches, relax=True):
+    model, x, y = build_model(relax=relax, branches=branches)
+    status_code = model.solve(pl.PULP_CBC_CMD(msg=False))
+    status = pl.LpStatus[status_code]
     if status != "Optimal":
-        print("No optimal solution returned for this node.")
+        print(f"{name:>4} | {status}")
         return None
-
-    objective = pl.value(model.objective)
-    print(f"Objective value: {objective:.6f} thousand EGP")
-    print("Production variables:")
-    for i, variable in enumerate(x):
-        print(f"  x{i + 1} ({SERVICES[i]}): {variable.value():.6f}")
-    print("Opening variables:")
-    for i, variable in enumerate(y):
-        print(f"  y{i + 1} ({SERVICES[i]}): {variable.value():.6f}")
-
-    return objective
-
+    z = pl.value(model.objective)
+    xv = [pl.value(v) for v in x]
+    yv = [pl.value(v) for v in y]
+    print(f"{name:>4} | Z={z:10.6f} | x={tuple(round(v,6) for v in xv)} | "
+          f"y={tuple(round(v,6) for v in yv)}")
+    return z, xv, yv
 
 def main():
-    print("CASE 13 - HOSPITAL SERVICE ACTIVATION AND VOLUME")
-    print("WP8 - Branch and Bound verification")
+    print("WP8 - CASE 13 - PYTHON / PuLP")
     print("All objective values are in thousand EGP.")
+    print("\nCOMPLETE TREE: LP RELAXATION AT EACH NODE")
+    node_results = {}
+    for node, branches in TREE_NODES.items():
+        node_results[node] = solve_node(node, branches, relax=True)
 
-    # Solve every node recorded in the supplied TORA tree as an LP subproblem.
-    for node_name, branch_rules in BRANCHES.items():
-        solve_and_print(node_name, relax=True, branch_rules=branch_rules)
+    print("\nFULL INTEGER MODEL")
+    integer_result = solve_node("MILP", [], relax=False)
 
-    # Independently verify the final original integer model.
-    solve_and_print("FINAL_INTEGER_MODEL", relax=False)
-
+    print("\nEXPECTED CHECKS")
+    if node_results["N10"] and integer_result:
+        print("Root LP bound:", round(node_results["N10"][0], 6))
+        print("Integer optimum:", round(integer_result[0], 6))
+        print("Expected x = (5, 0, 4, 4, 0)")
+        print("Expected y = (1, 0, 1, 1, 0)")
+        print("Integrality gap (%):",
+              round((node_results["N10"][0] - integer_result[0]) /
+                    node_results["N10"][0] * 100, 4))
 
 if __name__ == "__main__":
     main()

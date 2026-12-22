@@ -19,5 +19,6 @@ ENV/
 
 # Archives and peer-evaluation forms
 *.zip
+!WP8_Python_Final_Submission.zip
 *peer*evaluation*
 *Peer*Evaluation*
